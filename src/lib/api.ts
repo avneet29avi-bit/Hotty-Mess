@@ -1,0 +1,203 @@
+import {
+  MenuItemDTO,
+  OperatorDashboardDTO,
+  OperatorUserDTO,
+  OrderDTO,
+  OrderStatus,
+  PortionType,
+  RazorpayMode,
+  StoreSettingsDTO,
+  CategoryDTO,
+} from '../types';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public data?: unknown
+  ) {
+    super(message);
+  }
+}
+
+async function apiFetch<T>(
+  url: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs = 10000, headers, ...rest } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      ...rest,
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        ...headers,
+      },
+      signal: controller.signal,
+    });
+
+    const text = await res.text();
+    let json: any = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+    }
+
+    if (!res.ok) {
+      throw new ApiError(
+        json?.error || `Request failed (${res.status})`,
+        res.status,
+        json
+      );
+    }
+
+    return json as T;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('Request timed out. Please check your connection and retry.', 408);
+    }
+    throw new ApiError('Network error. Please retry.', 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface MenuResponse {
+  settings: StoreSettingsDTO;
+  categories: CategoryDTO[];
+  items: MenuItemDTO[];
+}
+
+export interface CheckoutResponse {
+  order: OrderDTO;
+  checkout: {
+    gatewayOrderId: string;
+    keyId: string;
+    amountPaise: number;
+    currency: string;
+    mode: RazorpayMode;
+  };
+}
+
+export const api = {
+  getMenu: () => apiFetch<MenuResponse>('/api/menu', { timeoutMs: 10000 }),
+
+  startCheckout: (payload: {
+    customerName: string;
+    customerPhone: string;
+    items: Array<{ menuItemId: number; portion: PortionType; quantity: number }>;
+  }) =>
+    apiFetch<CheckoutResponse>('/api/orders/checkout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 15000,
+    }),
+
+  retryPayment: (orderId: string) =>
+    apiFetch<CheckoutResponse>(`/api/orders/${encodeURIComponent(orderId)}/retry-payment`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      timeoutMs: 15000,
+    }),
+
+  markPaymentCancelled: (orderId: string, reason?: string) =>
+    apiFetch<{ order: OrderDTO }>(
+      `/api/orders/${encodeURIComponent(orderId)}/payment-cancelled`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    ),
+
+  verifyPayment: (payload: {
+    orderId: string;
+    razorpayOrderId: string;
+    razorpayPaymentId?: string;
+    razorpaySignature?: string;
+    sandboxOutcome?: 'captured' | 'failed' | 'mismatch';
+  }) =>
+    apiFetch<{ ok: boolean; order: OrderDTO; error?: string }>('/api/payments/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 15000,
+    }),
+
+  getMyOrders: () => apiFetch<{ orders: OrderDTO[] }>('/api/orders/my'),
+
+  lookupOrder: (orderNumber: number, customerPhone: string) =>
+    apiFetch<{ order: OrderDTO }>('/api/orders/lookup', {
+      method: 'POST',
+      body: JSON.stringify({ orderNumber, customerPhone }),
+    }),
+
+  getOrder: (orderId: string) =>
+    apiFetch<{ order: OrderDTO }>(`/api/orders/${encodeURIComponent(orderId)}`),
+
+  // Operator APIs
+  getOperatorAuthStatus: () =>
+    apiFetch<{
+      authenticated: boolean;
+      operator: OperatorUserDTO | null;
+      needsSetup: boolean;
+      envConfigured: boolean;
+    }>('/api/operator/auth/status'),
+
+  setupOperator: (payload: { name: string; email: string; password: string }) =>
+    apiFetch<{ authenticated: boolean; operator: OperatorUserDTO }>(
+      '/api/operator/auth/setup',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  loginOperator: (payload: { email: string; password: string }) =>
+    apiFetch<{ authenticated: boolean; operator: OperatorUserDTO }>(
+      '/api/operator/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  logoutOperator: () =>
+    apiFetch<{ ok: boolean }>('/api/operator/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  getOperatorDashboard: () =>
+    apiFetch<OperatorDashboardDTO>('/api/operator/dashboard'),
+
+  updateAcceptingOrders: (acceptingOrders: boolean) =>
+    apiFetch<{ settings: StoreSettingsDTO }>('/api/operator/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ acceptingOrders }),
+    }),
+
+  updateOrderStatus: (orderId: string, status: OrderStatus) =>
+    apiFetch<{ order: OrderDTO }>(
+      `/api/operator/orders/${encodeURIComponent(orderId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    ),
+
+  updateItemAvailability: (itemId: number, isAvailable: boolean) =>
+    apiFetch<{ item: MenuItemDTO }>(
+      `/api/operator/menu/${encodeURIComponent(String(itemId))}/availability`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ isAvailable }),
+      }
+    ),
+};
