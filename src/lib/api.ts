@@ -20,6 +20,9 @@ export class ApiError extends Error {
   }
 }
 
+let operatorTokenInMemory: string | null = null;
+let guestTokenInMemory: string | null = null;
+
 async function apiFetch<T>(
   url: string,
   options: RequestInit & { timeoutMs?: number } = {}
@@ -28,6 +31,14 @@ async function apiFetch<T>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+  const authHeaders: Record<string, string> = {};
+  if (url.startsWith('/api/operator') && operatorTokenInMemory) {
+    authHeaders.Authorization = `Bearer ${operatorTokenInMemory}`;
+  }
+  if (guestTokenInMemory) {
+    authHeaders['X-Guest-Session'] = guestTokenInMemory;
+  }
+
   try {
     const res = await fetch(url, {
       ...rest,
@@ -35,10 +46,16 @@ async function apiFetch<T>(
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        ...authHeaders,
         ...headers,
       },
       signal: controller.signal,
     });
+
+    const returnedGuestToken = res.headers.get('X-Guest-Session');
+    if (returnedGuestToken && returnedGuestToken.length >= 32) {
+      guestTokenInMemory = returnedGuestToken;
+    }
 
     const text = await res.text();
     let json: any = null;
@@ -150,29 +167,42 @@ export const api = {
       envConfigured: boolean;
     }>('/api/operator/auth/status'),
 
-  setupOperator: (payload: { name: string; email: string; password: string }) =>
-    apiFetch<{ authenticated: boolean; operator: OperatorUserDTO }>(
-      '/api/operator/auth/setup',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    ),
-
-  loginOperator: (payload: { email: string; password: string }) =>
-    apiFetch<{ authenticated: boolean; operator: OperatorUserDTO }>(
-      '/api/operator/auth/login',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    ),
-
-  logoutOperator: () =>
-    apiFetch<{ ok: boolean }>('/api/operator/auth/logout', {
+  setupOperator: async (payload: { name: string; email: string; password: string }) => {
+    const res = await apiFetch<{
+      authenticated: boolean;
+      operator: OperatorUserDTO;
+      token?: string;
+    }>('/api/operator/auth/setup', {
       method: 'POST',
-      body: JSON.stringify({}),
-    }),
+      body: JSON.stringify(payload),
+    });
+    if (res.token) operatorTokenInMemory = res.token;
+    return res;
+  },
+
+  loginOperator: async (payload: { email: string; password: string }) => {
+    const res = await apiFetch<{
+      authenticated: boolean;
+      operator: OperatorUserDTO;
+      token?: string;
+    }>('/api/operator/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res.token) operatorTokenInMemory = res.token;
+    return res;
+  },
+
+  logoutOperator: async () => {
+    try {
+      return await apiFetch<{ ok: boolean }>('/api/operator/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+    } finally {
+      operatorTokenInMemory = null;
+    }
+  },
 
   getOperatorDashboard: () =>
     apiFetch<OperatorDashboardDTO>('/api/operator/dashboard'),

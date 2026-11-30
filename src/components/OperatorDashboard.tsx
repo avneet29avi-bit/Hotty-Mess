@@ -13,7 +13,7 @@ import {
   OrderDTO,
   OrderStatus,
 } from '../types';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import {
   formatOrderStatusLabel,
   formatPortionLabel,
@@ -92,6 +92,12 @@ export function OperatorDashboard({ onSettingsOrMenuChanged }: OperatorDashboard
       const data = await api.getOperatorDashboard();
       setDashboard(data);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setOperator(null);
+        setDashboard(null);
+        setAuthError('Session expired. Please sign in again.');
+        return;
+      }
       setDashError(err instanceof Error ? err.message : 'Unable to load operator dashboard.');
     } finally {
       setDashLoading(false);
@@ -411,9 +417,11 @@ export function OperatorDashboard({ onSettingsOrMenuChanged }: OperatorDashboard
       )}
 
       {!dashboard ? (
-        <div className="rounded-xl border border-zinc-800 bg-[#111116] p-10 text-center text-sm text-zinc-400">
-          Loading kitchen dashboard...
-        </div>
+        dashLoading ? (
+          <div className="rounded-xl border border-zinc-800 bg-[#111116] p-10 text-center text-sm text-zinc-400">
+            Loading kitchen dashboard...
+          </div>
+        ) : null
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Primary Left Column: Order Queue (8 cols) */}

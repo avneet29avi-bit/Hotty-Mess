@@ -115,9 +115,17 @@ export async function getOrCreateGuestSessionId(
   res: Response,
   createIfMissing = true
 ): Promise<string | null> {
-  const rawCookie = req.cookies?.[GUEST_COOKIE_NAME];
-  if (typeof rawCookie === 'string' && rawCookie.length >= 32) {
-    const tokenHash = hashToken(rawCookie);
+  const headerToken = req.headers['x-guest-session'];
+  const rawTokenInput =
+    typeof req.cookies?.[GUEST_COOKIE_NAME] === 'string' &&
+    req.cookies[GUEST_COOKIE_NAME].length >= 32
+      ? req.cookies[GUEST_COOKIE_NAME]
+      : typeof headerToken === 'string' && headerToken.length >= 32
+        ? headerToken
+        : null;
+
+  if (rawTokenInput) {
+    const tokenHash = hashToken(rawTokenInput);
     const existing = await db.queryOne<{ id: string; expires_at: string | Date }>(
       `SELECT id, expires_at FROM sessions WHERE token_hash = $1 AND role = 'guest'`,
       [tokenHash]
@@ -125,6 +133,7 @@ export async function getOrCreateGuestSessionId(
     if (existing) {
       const expiresAt = new Date(existing.expires_at).getTime();
       if (expiresAt > Date.now()) {
+        res.setHeader('X-Guest-Session', rawTokenInput);
         return existing.id;
       }
     }
@@ -143,18 +152,32 @@ export async function getOrCreateGuestSessionId(
   );
 
   setAuthCookie(req, res, GUEST_COOKIE_NAME, rawToken, SESSION_TTL_MS);
+  res.setHeader('X-Guest-Session', rawToken);
   return sessionId;
+}
+
+function extractOperatorToken(req: Request): string | null {
+  const rawCookie = req.cookies?.[OPERATOR_COOKIE_NAME];
+  if (typeof rawCookie === 'string' && rawCookie.length >= 32) {
+    return rawCookie;
+  }
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token.length >= 32) return token;
+  }
+  return null;
 }
 
 export async function getOperatorFromRequest(
   db: DbManager,
   req: Request
 ): Promise<OperatorUserDTO | null> {
-  const rawCookie = req.cookies?.[OPERATOR_COOKIE_NAME];
-  if (typeof rawCookie !== 'string' || rawCookie.length < 32) {
+  const rawToken = extractOperatorToken(req);
+  if (!rawToken) {
     return null;
   }
-  const tokenHash = hashToken(rawCookie);
+  const tokenHash = hashToken(rawToken);
   const row = await db.queryOne<{
     id: number;
     email: string;
@@ -185,7 +208,7 @@ export async function createOperatorSession(
   req: Request,
   res: Response,
   userId: number
-): Promise<void> {
+): Promise<string> {
   const rawToken = generateToken();
   const tokenHash = hashToken(rawToken);
   const sessionId = crypto.randomUUID();
@@ -196,6 +219,7 @@ export async function createOperatorSession(
     [sessionId, userId, tokenHash, expiresAt]
   );
   setAuthCookie(req, res, OPERATOR_COOKIE_NAME, rawToken, OPERATOR_TTL_MS);
+  return rawToken;
 }
 
 export async function revokeOperatorSession(
@@ -203,9 +227,9 @@ export async function revokeOperatorSession(
   req: Request,
   res: Response
 ): Promise<void> {
-  const rawCookie = req.cookies?.[OPERATOR_COOKIE_NAME];
-  if (typeof rawCookie === 'string' && rawCookie.length >= 32) {
-    await db.execute(`DELETE FROM sessions WHERE token_hash = $1`, [hashToken(rawCookie)]);
+  const rawToken = extractOperatorToken(req);
+  if (rawToken) {
+    await db.execute(`DELETE FROM sessions WHERE token_hash = $1`, [hashToken(rawToken)]);
   }
   clearAuthCookie(req, res, OPERATOR_COOKIE_NAME);
 }

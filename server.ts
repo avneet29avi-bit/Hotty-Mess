@@ -945,10 +945,11 @@ async function startServer(): Promise<void> {
         return Number(created.id);
       });
 
-      await createOperatorSession(db, req, res, userId);
+      const token = await createOperatorSession(db, req, res, userId);
       res.status(201).json({
         authenticated: true,
         operator: { id: userId, email, name, role: 'operator' },
+        token,
       });
     } catch (err) {
       if (err instanceof CheckoutValidationError) {
@@ -1000,7 +1001,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      await createOperatorSession(db, req, res, Number(user.id));
+      const token = await createOperatorSession(db, req, res, Number(user.id));
       res.json({
         authenticated: true,
         operator: {
@@ -1009,6 +1010,7 @@ async function startServer(): Promise<void> {
           name: user.name,
           role: 'operator',
         },
+        token,
       });
     } catch (err) {
       console.error('POST /api/operator/auth/login error:', err);
