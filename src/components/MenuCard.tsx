@@ -145,6 +145,22 @@ export function MenuCard({
                     {activePricePaise != null ? formatRupees(activePricePaise) : ''}
                   </span>
                 </span>
+              ) : item.slug.startsWith('paneer-') || item.categorySlug === 'fries' ? (
+                <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[2px] border border-emerald-500"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  </span>
+                  <span>Veg</span>
+                  <span aria-hidden="true" className="text-zinc-600">
+                    ·
+                  </span>
+                  <span className="text-zinc-400">
+                    {item.slug === 'paneer-malai-tikka-half' ? 'Half portion' : 'Single portion'}
+                  </span>
+                </span>
               ) : (
                 <span>Single portion</span>
               )}
