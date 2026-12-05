@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { DbManager, QueryExecutor } from './db';
-import { AUTHORITATIVE_ITEM_SLUGS } from './seed';
+import { AUTHORITATIVE_CATEGORY_SLUGS, AUTHORITATIVE_ITEM_SLUGS } from './seed';
 import { getRazorpayConfig } from './razorpay';
 import {
   CategoryDTO,
@@ -13,6 +13,7 @@ import {
   PaymentDTO,
   PaymentStatus,
   PortionType,
+  PrepAdjustResultDTO,
   StoreSettingsDTO,
 } from '../types';
 
@@ -48,12 +49,19 @@ export async function getMenuData(exec: QueryExecutor): Promise<{
   categories: CategoryDTO[];
   items: MenuItemDTO[];
 }> {
+  const catPlaceholders = AUTHORITATIVE_CATEGORY_SLUGS.map((_, i) => `$${i + 1}`).join(', ');
   const catRows = await exec.query<{
     id: number;
     slug: string;
     name: string;
     sort_order: number;
-  }>(`SELECT id, slug, name, sort_order FROM categories ORDER BY sort_order ASC, id ASC`);
+  }>(
+    `SELECT id, slug, name, sort_order
+     FROM categories
+     WHERE slug IN (${catPlaceholders})
+     ORDER BY sort_order ASC, id ASC`,
+    AUTHORITATIVE_CATEGORY_SLUGS
+  );
 
   const placeholders = AUTHORITATIVE_ITEM_SLUGS.map((_, i) => `$${i + 1}`).join(', ');
   const itemRows = await exec.query<{
@@ -112,6 +120,7 @@ export async function getMenuData(exec: QueryExecutor): Promise<{
 interface RawOrderRow {
   id: string;
   order_number: number | null;
+  guest_session_id?: string | null;
   customer_name: string;
   customer_phone: string;
   status: string;
@@ -143,10 +152,11 @@ export async function hydrateOrdersBatched(
       portion: string;
       unit_price_paise: number;
       quantity: number;
+      made_quantity: number;
       line_total_paise: number;
     }>(
       `SELECT id, order_id, menu_item_id, item_name_snapshot, category_name_snapshot,
-              portion, unit_price_paise, quantity, line_total_paise
+              portion, unit_price_paise, quantity, made_quantity, line_total_paise
        FROM order_items
        WHERE order_id IN (${placeholders})
        ORDER BY id ASC`,
@@ -203,6 +213,7 @@ export async function hydrateOrdersBatched(
       portion: r.portion as PortionType,
       unitPricePaise: Number(r.unit_price_paise),
       quantity: Number(r.quantity),
+      madeQuantity: Number(r.made_quantity ?? 0),
       lineTotalPaise: Number(r.line_total_paise),
     });
     itemsByOrder.set(r.order_id, list);
@@ -256,6 +267,7 @@ export async function hydrateOrdersBatched(
     items: itemsByOrder.get(o.id) || [],
     payment: latestPaymentByOrder.get(o.id) || null,
     events: includeEvents ? eventsByOrder.get(o.id) || [] : undefined,
+    isTestOrder: o.guest_session_id === 'test-prep-order',
   }));
 }
 
@@ -470,9 +482,11 @@ export async function getOperatorDashboard(db: DbManager): Promise<OperatorDashb
   let readyCount = 0;
   let collectedCount = 0;
   let totalRevenuePaise = 0;
+  let testOrderCount = 0;
 
   for (const o of orders) {
     totalRevenuePaise += o.totalPaise;
+    if (o.isTestOrder) testOrderCount += 1;
     if (o.status === 'placed' || o.status === 'preparing') openCount += 1;
     else if (o.status === 'ready_for_pickup') readyCount += 1;
     else if (o.status === 'collected') collectedCount += 1;
@@ -489,6 +503,7 @@ export async function getOperatorDashboard(db: DbManager): Promise<OperatorDashb
       collectedCount,
       totalPaidOrders: orders.length,
       totalRevenuePaise,
+      testOrderCount,
     },
   };
 }
@@ -500,4 +515,371 @@ export class CheckoutValidationError extends Error {
   ) {
     super(message);
   }
+}
+
+export async function adjustKitchenPrepItem(
+  db: DbManager,
+  operatorId: number,
+  menuItemId: number,
+  portion: PortionType,
+  delta: 1 | -1
+): Promise<PrepAdjustResultDTO> {
+  const txResult = await db.transaction(async (tx) => {
+    const candidate =
+      delta === 1
+        ? await tx.queryOne<{
+            order_item_id: number;
+            order_id: string;
+            order_number: number | null;
+            order_status: OrderStatus;
+            quantity: number;
+            made_quantity: number;
+            item_name_snapshot: string;
+          }>(
+            `SELECT oi.id AS order_item_id, oi.order_id, o.order_number, o.status AS order_status,
+                    oi.quantity, oi.made_quantity, oi.item_name_snapshot
+             FROM order_items oi
+             JOIN orders o ON o.id = oi.order_id
+             WHERE o.payment_status = 'paid'
+               AND o.status IN ('placed', 'preparing')
+               AND oi.menu_item_id = $1
+               AND oi.portion = $2
+               AND oi.made_quantity < oi.quantity
+             ORDER BY o.placed_at ASC, o.id ASC, oi.id ASC
+             LIMIT 1`,
+            [menuItemId, portion]
+          )
+        : await tx.queryOne<{
+            order_item_id: number;
+            order_id: string;
+            order_number: number | null;
+            order_status: OrderStatus;
+            quantity: number;
+            made_quantity: number;
+            item_name_snapshot: string;
+          }>(
+            `SELECT oi.id AS order_item_id, oi.order_id, o.order_number, o.status AS order_status,
+                    oi.quantity, oi.made_quantity, oi.item_name_snapshot
+             FROM order_items oi
+             JOIN orders o ON o.id = oi.order_id
+             WHERE o.payment_status = 'paid'
+               AND o.status IN ('placed', 'preparing', 'ready_for_pickup')
+               AND oi.menu_item_id = $1
+               AND oi.portion = $2
+               AND oi.made_quantity > 0
+             ORDER BY
+               CASE WHEN o.status IN ('placed', 'preparing') THEN 0 ELSE 1 END ASC,
+               o.updated_at DESC,
+               o.placed_at DESC,
+               oi.id DESC
+             LIMIT 1`,
+            [menuItemId, portion]
+          );
+
+    if (!candidate) {
+      throw new CheckoutValidationError(
+        delta === 1
+          ? 'All open units for this item are already made.'
+          : 'No prepared units to undo for this item.',
+        409
+      );
+    }
+
+    if (delta === 1) {
+      await tx.execute(
+        `UPDATE order_items
+         SET made_quantity = made_quantity + 1
+         WHERE id = $1 AND made_quantity < quantity`,
+        [candidate.order_item_id]
+      );
+    } else {
+      await tx.execute(
+        `UPDATE order_items
+         SET made_quantity = made_quantity - 1
+         WHERE id = $1 AND made_quantity > 0`,
+        [candidate.order_item_id]
+      );
+    }
+
+    const orderLines = await tx.query<{ quantity: number; made_quantity: number }>(
+      `SELECT quantity, made_quantity FROM order_items WHERE order_id = $1`,
+      [candidate.order_id]
+    );
+
+    const allDone =
+      orderLines.length > 0 &&
+      orderLines.every((line) => Number(line.made_quantity) >= Number(line.quantity));
+    const anyDone = orderLines.some((line) => Number(line.made_quantity) > 0);
+
+    const nextStatus: OrderStatus = allDone
+      ? 'ready_for_pickup'
+      : anyDone
+        ? 'preparing'
+        : 'placed';
+
+    const nowIso = new Date().toISOString();
+    const completedOrderIds: string[] = [];
+    const reopenedOrderIds: string[] = [];
+
+    if (nextStatus !== candidate.order_status) {
+      await tx.execute(`UPDATE orders SET status = $1, updated_at = $2 WHERE id = $3`, [
+        nextStatus,
+        nowIso,
+        candidate.order_id,
+      ]);
+
+      const eventType =
+        nextStatus === 'ready_for_pickup'
+          ? 'prep_order_ready'
+          : delta === 1
+            ? 'prep_progress'
+            : 'prep_undo';
+
+      await tx.execute(
+        `INSERT INTO order_events (order_id, event_type, from_status, to_status, actor_type, actor_id, note)
+         VALUES ($1, $2, $3, $4, 'operator', $5, $6)`,
+        [
+          candidate.order_id,
+          eventType,
+          candidate.order_status,
+          nextStatus,
+          String(operatorId),
+          `${candidate.item_name_snapshot} (${portion}) ${delta === 1 ? '+1 made' : '-1 undone'}`,
+        ]
+      );
+
+      if (candidate.order_status !== 'ready_for_pickup' && nextStatus === 'ready_for_pickup') {
+        completedOrderIds.push(candidate.order_id);
+      } else if (
+        candidate.order_status === 'ready_for_pickup' &&
+        nextStatus !== 'ready_for_pickup'
+      ) {
+        reopenedOrderIds.push(candidate.order_id);
+      }
+    }
+
+    return {
+      affectedOrderId: candidate.order_id,
+      affectedOrderNumber:
+        candidate.order_number != null ? Number(candidate.order_number) : null,
+      completedOrderIds,
+      reopenedOrderIds,
+    };
+  });
+
+  const dashboard = await getOperatorDashboard(db);
+  const completedOrders = dashboard.orders.filter((o) =>
+    txResult.completedOrderIds.includes(o.id)
+  );
+  const reopenedOrders = dashboard.orders.filter((o) =>
+    txResult.reopenedOrderIds.includes(o.id)
+  );
+
+  return {
+    dashboard,
+    affectedOrderId: txResult.affectedOrderId,
+    affectedOrderNumber: txResult.affectedOrderNumber,
+    completedOrders,
+    reopenedOrders,
+  };
+}
+
+export const TEST_PREP_GUEST_SESSION = 'test-prep-order';
+
+const DUMMY_CUSTOMERS = [
+  { name: 'Aarav', phone: '9800001011' },
+  { name: 'Diya', phone: '9800001022' },
+  { name: 'Kabir', phone: '9800001033' },
+  { name: 'Meera', phone: '9800001044' },
+  { name: 'Rohan', phone: '9800001055' },
+  { name: 'Ananya', phone: '9800001066' },
+];
+
+export async function createDummyPrepOrders(
+  db: DbManager,
+  operatorId: number,
+  count: number
+): Promise<{ dashboard: OperatorDashboardDTO; createdOrderNumbers: number[] }> {
+  const safeCount = Math.min(5, Math.max(1, Math.floor(count)));
+
+  const createdOrderNumbers = await db.transaction(async (tx) => {
+    const menu = await getMenuData(tx);
+    const bySlug = new Map(menu.items.map((m) => [m.slug, m]));
+
+    // Build realistic sample templates mixing Half, Full, and Single dishes
+    const buildLine = (
+      slug: string,
+      portion: PortionType,
+      quantity: number
+    ): {
+      menuItemId: number;
+      itemName: string;
+      categoryName: string;
+      portion: PortionType;
+      unitPricePaise: number;
+      quantity: number;
+      lineTotalPaise: number;
+    } | null => {
+      const item = bySlug.get(slug);
+      if (!item) return null;
+      const effectivePortion: PortionType = item.hasPortions
+        ? portion === 'single'
+          ? 'half'
+          : portion
+        : 'single';
+      const unitPrice =
+        effectivePortion === 'half'
+          ? item.halfPricePaise
+          : effectivePortion === 'full'
+            ? item.fullPricePaise
+            : item.singlePricePaise;
+      if (!unitPrice || unitPrice <= 0) return null;
+      return {
+        menuItemId: item.id,
+        itemName: item.name,
+        categoryName: item.categoryName,
+        portion: effectivePortion,
+        unitPricePaise: unitPrice,
+        quantity,
+        lineTotalPaise: unitPrice * quantity,
+      };
+    };
+
+    const presetBlueprints: Array<Array<[string, PortionType, number]>> = [
+      [
+        ['chicken-popcorn', 'full', 2],
+        ['chicken-tikka-roll', 'single', 1],
+      ],
+      [
+        ['chicken-popcorn', 'half', 1],
+        ['chicken-tikka-roll', 'single', 2],
+        ['peri-peri-fries', 'single', 1],
+      ],
+      [
+        ['chicken-strips', 'half', 1],
+        ['paneer-tikka-roll', 'single', 1],
+        ['salted-fries', 'single', 1],
+      ],
+      [
+        ['cheesy-chicken-popcorn', 'full', 1],
+        ['chicken-tikka', 'half', 2],
+      ],
+      [
+        ['chicken-tikka-cheese-roll', 'single', 2],
+        ['loaded-peri-peri-fries', 'single', 1],
+        ['paneer-malai-tikka-half', 'single', 1],
+      ],
+    ];
+
+    const orderNumbers: number[] = [];
+    const baseTimeMs = Date.now();
+
+    for (let i = 0; i < safeCount; i++) {
+      const blueprintIdx =
+        safeCount === 1
+          ? Math.floor(Math.random() * presetBlueprints.length)
+          : i % presetBlueprints.length;
+      const blueprint = presetBlueprints[blueprintIdx];
+      const lines = blueprint
+        .map(([slug, portion, qty]) => buildLine(slug, portion, qty))
+        .filter((l): l is NonNullable<typeof l> => l !== null);
+
+      if (lines.length === 0 && menu.items.length > 0) {
+        const fallback = menu.items[0];
+        const fallbackLine = buildLine(
+          fallback.slug,
+          fallback.hasPortions ? 'half' : 'single',
+          1
+        );
+        if (fallbackLine) lines.push(fallbackLine);
+      }
+
+      if (lines.length === 0) {
+        throw new CheckoutValidationError('No menu items available to create a test order.', 400);
+      }
+
+      const subtotalPaise = lines.reduce((sum, l) => sum + l.lineTotalPaise, 0);
+      const orderId = crypto.randomUUID();
+      const orderNumber = await assignNextOrderNumber(tx);
+      const customer =
+        DUMMY_CUSTOMERS[(orderNumber + i) % DUMMY_CUSTOMERS.length];
+      const placedAtIso = new Date(baseTimeMs + i * 1000).toISOString();
+
+      await tx.execute(
+        `INSERT INTO orders (
+           id, order_number, guest_session_id, customer_name, customer_phone,
+           status, payment_status, subtotal_paise, total_paise, currency, placed_at, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, 'placed', 'paid', $6, $7, 'INR', $8, $9)`,
+        [
+          orderId,
+          orderNumber,
+          TEST_PREP_GUEST_SESSION,
+          `${customer.name} (Test)`,
+          customer.phone,
+          subtotalPaise,
+          subtotalPaise,
+          placedAtIso,
+          placedAtIso,
+        ]
+      );
+
+      for (const line of lines) {
+        await tx.execute(
+          `INSERT INTO order_items (
+             order_id, menu_item_id, item_name_snapshot, category_name_snapshot,
+             portion, unit_price_paise, quantity, made_quantity, line_total_paise
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
+          [
+            orderId,
+            line.menuItemId,
+            line.itemName,
+            line.categoryName,
+            line.portion,
+            line.unitPricePaise,
+            line.quantity,
+            line.lineTotalPaise,
+          ]
+        );
+      }
+
+      await tx.execute(
+        `INSERT INTO payments (
+           order_id, gateway, gateway_order_id, gateway_payment_id,
+           amount_paise, currency, state, refund_state, created_at, updated_at
+         ) VALUES ($1, 'razorpay', $2, $3, $4, 'INR', 'captured', 'none', $5, $6)`,
+        [
+          orderId,
+          `test_order_${orderId}`,
+          `test_pay_${orderId}`,
+          subtotalPaise,
+          placedAtIso,
+          placedAtIso,
+        ]
+      );
+
+      await tx.execute(
+        `INSERT INTO order_events (order_id, event_type, from_status, to_status, actor_type, actor_id, note)
+         VALUES ($1, 'test_order_created', NULL, 'placed', 'operator', $2, $3)`,
+        [orderId, String(operatorId), `Test order #${orderNumber} created for Prep Board`]
+      );
+
+      orderNumbers.push(orderNumber);
+    }
+
+    return orderNumbers;
+  });
+
+  const dashboard = await getOperatorDashboard(db);
+  return { dashboard, createdOrderNumbers };
+}
+
+export async function clearDummyPrepOrders(
+  db: DbManager
+): Promise<{ dashboard: OperatorDashboardDTO; deletedCount: number }> {
+  const result = await db.execute(
+    `DELETE FROM orders WHERE guest_session_id = $1`,
+    [TEST_PREP_GUEST_SESSION]
+  );
+  const dashboard = await getOperatorDashboard(db);
+  return { dashboard, deletedCount: result.rowCount };
 }

@@ -27,7 +27,10 @@ import {
 } from './src/server/razorpay';
 import {
   assignNextOrderNumber,
+  adjustKitchenPrepItem,
   CheckoutValidationError,
+  clearDummyPrepOrders,
+  createDummyPrepOrders,
   createPendingOrder,
   getMenuData,
   getOperatorDashboard,
@@ -1114,6 +1117,16 @@ async function startServer(): Promise<void> {
           nowIso,
           orderId,
         ]);
+        if (toStatus === 'ready_for_pickup' || toStatus === 'collected') {
+          await tx.execute(
+            `UPDATE order_items SET made_quantity = quantity WHERE order_id = $1`,
+            [orderId]
+          );
+        } else if (toStatus === 'placed') {
+          await tx.execute(`UPDATE order_items SET made_quantity = 0 WHERE order_id = $1`, [
+            orderId,
+          ]);
+        }
         await tx.execute(
           `INSERT INTO order_events (order_id, event_type, from_status, to_status, actor_type, actor_id, note)
            VALUES ($1, 'status_changed', $2, $3, 'operator', $4, $5)`,
@@ -1139,6 +1152,76 @@ async function startServer(): Promise<void> {
       }
       console.error('PATCH /api/operator/orders/:id/status error:', err);
       res.status(500).json({ error: 'Failed to update order status.' });
+    }
+  });
+
+  // Batch kitchen prep progress (+1 Made / -1 Undo, FIFO across open paid orders)
+  app.post('/api/operator/prep/adjust', requireOperator, async (req, res) => {
+    try {
+      const operator = (req as Request & { operatorUser: { id: number } }).operatorUser;
+      const menuItemId = Number(req.body?.menuItemId);
+      const portion = req.body?.portion as PortionType;
+      const delta = Number(req.body?.delta);
+
+      if (
+        !Number.isInteger(menuItemId) ||
+        menuItemId <= 0 ||
+        !['single', 'half', 'full'].includes(portion) ||
+        (delta !== 1 && delta !== -1)
+      ) {
+        res.status(400).json({
+          error: 'Valid menuItemId, portion (single/half/full), and delta (1 or -1) are required.',
+        });
+        return;
+      }
+
+      const result = await adjustKitchenPrepItem(
+        db,
+        operator.id,
+        menuItemId,
+        portion,
+        delta as 1 | -1
+      );
+      res.json(result);
+    } catch (err) {
+      if (err instanceof CheckoutValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      console.error('POST /api/operator/prep/adjust error:', err);
+      res.status(500).json({ error: 'Failed to update kitchen prep progress.' });
+    }
+  });
+
+  // Create dummy test orders for prototyping/testing the Prep Board
+  app.post('/api/operator/prep/dummy-orders', requireOperator, async (req, res) => {
+    try {
+      const operator = (req as Request & { operatorUser: { id: number } }).operatorUser;
+      const rawCount = req.body?.count == null ? 1 : Number(req.body.count);
+      if (!Number.isInteger(rawCount) || rawCount < 1 || rawCount > 5) {
+        res.status(400).json({ error: 'Test order count must be an integer between 1 and 5.' });
+        return;
+      }
+      const result = await createDummyPrepOrders(db, operator.id, rawCount);
+      res.status(201).json(result);
+    } catch (err) {
+      if (err instanceof CheckoutValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      console.error('POST /api/operator/prep/dummy-orders error:', err);
+      res.status(500).json({ error: 'Failed to create test orders.' });
+    }
+  });
+
+  // Clear only operator-created dummy test orders (never deletes real student orders)
+  app.delete('/api/operator/prep/dummy-orders', requireOperator, async (_req, res) => {
+    try {
+      const result = await clearDummyPrepOrders(db);
+      res.json(result);
+    } catch (err) {
+      console.error('DELETE /api/operator/prep/dummy-orders error:', err);
+      res.status(500).json({ error: 'Failed to clear test orders.' });
     }
   });
 

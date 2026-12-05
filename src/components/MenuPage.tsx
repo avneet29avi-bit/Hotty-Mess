@@ -112,7 +112,7 @@ export function MenuPage({
         </div>
       )}
 
-      {/* Category Filter Tabs (Crispy Chicken -> Rolls -> Fries -> Tikka) */}
+      {/* Category Filter Tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         <button
           type="button"
@@ -141,42 +141,121 @@ export function MenuPage({
         ))}
       </div>
 
-      {/* Menu Category Sections */}
+      {/* Menu Category Sections: In-stock items always on top, out-of-stock items at the bottom */}
       <div className="space-y-12">
-        {visibleCategories.map((cat) => {
-          const catItems = items.filter((i) => i.categoryId === cat.id);
-          if (catItems.length === 0) return null;
+        {selectedCategory === 'all' ? (
+          <>
+            {visibleCategories.map((cat) => {
+              const inStockItems = items.filter(
+                (i) => i.categoryId === cat.id && i.isAvailable
+              );
+              if (inStockItems.length === 0) return null;
 
-          return (
-            <section key={cat.id} aria-labelledby={`cat-${cat.slug}`} className="space-y-5">
-              <div className="flex items-baseline justify-between border-b border-zinc-800/80 pb-2.5">
-                <h2
-                  id={`cat-${cat.slug}`}
-                  className="text-2xl sm:text-3xl font-extrabold tracking-wide text-white uppercase"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  {cat.name}
-                </h2>
-                <span className="text-xs font-mono tabular-nums text-zinc-500">
-                  {catItems.length} {catItems.length === 1 ? 'item' : 'items'}
-                </span>
-              </div>
+              return (
+                <section key={cat.id} aria-labelledby={`cat-${cat.slug}`} className="space-y-5">
+                  <div className="flex items-baseline justify-between border-b border-zinc-800/80 pb-2.5">
+                    <h2
+                      id={`cat-${cat.slug}`}
+                      className="text-2xl sm:text-3xl font-extrabold tracking-wide text-white uppercase"
+                      style={{ fontFamily: 'var(--font-display)' }}
+                    >
+                      {cat.name}
+                    </h2>
+                    <span className="text-xs font-mono tabular-nums text-zinc-500">
+                      {inStockItems.length} {inStockItems.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
 
-              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                {catItems.map((item) => (
-                  <MenuCard
-                    key={item.id}
-                    item={item}
-                    acceptingOrders={settings.acceptingOrders}
-                    cartItems={cartItems}
-                    onAdd={onAdd}
-                    onUpdateQty={onUpdateQty}
-                  />
-                ))}
-              </div>
-            </section>
-          );
-        })}
+                  <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                    {inStockItems.map((item) => (
+                      <MenuCard
+                        key={item.id}
+                        item={item}
+                        acceptingOrders={settings.acceptingOrders}
+                        cartItems={cartItems}
+                        onAdd={onAdd}
+                        onUpdateQty={onUpdateQty}
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+
+            {(() => {
+              const outOfStockItems = items.filter((i) => !i.isAvailable);
+              if (outOfStockItems.length === 0) return null;
+
+              return (
+                <section aria-labelledby="cat-out-of-stock" className="space-y-5">
+                  <div className="flex items-baseline justify-between border-b border-zinc-800/80 pb-2.5">
+                    <h2
+                      id="cat-out-of-stock"
+                      className="text-2xl sm:text-3xl font-extrabold tracking-wide text-zinc-400 uppercase"
+                      style={{ fontFamily: 'var(--font-display)' }}
+                    >
+                      Out of Stock
+                    </h2>
+                    <span className="text-xs font-mono tabular-nums text-zinc-500">
+                      {outOfStockItems.length}{' '}
+                      {outOfStockItems.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                    {outOfStockItems.map((item) => (
+                      <MenuCard
+                        key={item.id}
+                        item={item}
+                        acceptingOrders={settings.acceptingOrders}
+                        cartItems={cartItems}
+                        onAdd={onAdd}
+                        onUpdateQty={onUpdateQty}
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })()}
+          </>
+        ) : (
+          visibleCategories.map((cat) => {
+            const catItems = items
+              .filter((i) => i.categoryId === cat.id)
+              .sort((a, b) => Number(b.isAvailable) - Number(a.isAvailable));
+            if (catItems.length === 0) return null;
+
+            return (
+              <section key={cat.id} aria-labelledby={`cat-${cat.slug}`} className="space-y-5">
+                <div className="flex items-baseline justify-between border-b border-zinc-800/80 pb-2.5">
+                  <h2
+                    id={`cat-${cat.slug}`}
+                    className="text-2xl sm:text-3xl font-extrabold tracking-wide text-white uppercase"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    {cat.name}
+                  </h2>
+                  <span className="text-xs font-mono tabular-nums text-zinc-500">
+                    {catItems.length} {catItems.length === 1 ? 'item' : 'items'}
+                  </span>
+                </div>
+
+                <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                  {catItems.map((item) => (
+                    <MenuCard
+                      key={item.id}
+                      item={item}
+                      acceptingOrders={settings.acceptingOrders}
+                      cartItems={cartItems}
+                      onAdd={onAdd}
+                      onUpdateQty={onUpdateQty}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })
+        )}
       </div>
     </main>
   );

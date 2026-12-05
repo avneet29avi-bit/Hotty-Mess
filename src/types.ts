@@ -49,6 +49,7 @@ export interface OrderItemDTO {
   portion: PortionType;
   unitPricePaise: number;
   quantity: number;
+  madeQuantity: number;
   lineTotalPaise: number;
 }
 
@@ -90,6 +91,7 @@ export interface OrderDTO {
   items: OrderItemDTO[];
   payment: PaymentDTO | null;
   events?: OrderEventDTO[];
+  isTestOrder?: boolean;
 }
 
 export interface CartItem {
@@ -117,5 +119,14 @@ export interface OperatorDashboardDTO {
     collectedCount: number;
     totalPaidOrders: number;
     totalRevenuePaise: number;
+    testOrderCount?: number;
   };
+}
+
+export interface PrepAdjustResultDTO {
+  dashboard: OperatorDashboardDTO;
+  affectedOrderId: string;
+  affectedOrderNumber: number | null;
+  completedOrders: OrderDTO[];
+  reopenedOrders: OrderDTO[];
 }

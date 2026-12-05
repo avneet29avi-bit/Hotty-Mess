@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   portion TEXT NOT NULL CHECK (portion IN ('single', 'half', 'full')),
   unit_price_paise INTEGER NOT NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
+  made_quantity INTEGER NOT NULL DEFAULT 0 CHECK (made_quantity >= 0),
   line_total_paise INTEGER NOT NULL
 );
 
@@ -211,6 +212,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   portion TEXT NOT NULL CHECK (portion IN ('single', 'half', 'full')),
   unit_price_paise INTEGER NOT NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),
+  made_quantity INTEGER NOT NULL DEFAULT 0 CHECK (made_quantity >= 0),
   line_total_paise INTEGER NOT NULL
 );
 
@@ -281,5 +283,37 @@ export async function initializeSchema(db: DbManager): Promise<void> {
 
   for (const stmt of statements) {
     await db.execute(stmt);
+  }
+
+  // Idempotent migration for existing databases created before made_quantity existed
+  if (db.dialect === 'postgres') {
+    const col = await db.queryOne<{ column_name: string }>(
+      `SELECT column_name
+       FROM information_schema.columns
+       WHERE table_name = 'order_items' AND column_name = 'made_quantity'`
+    );
+    if (!col) {
+      await db.execute(
+        `ALTER TABLE order_items ADD COLUMN IF NOT EXISTS made_quantity INTEGER NOT NULL DEFAULT 0 CHECK (made_quantity >= 0)`
+      );
+      await db.execute(
+        `UPDATE order_items
+         SET made_quantity = quantity
+         WHERE order_id IN (SELECT id FROM orders WHERE status IN ('ready_for_pickup', 'collected'))`
+      );
+    }
+  } else {
+    const cols = await db.query<{ name: string }>(`PRAGMA table_info(order_items)`);
+    const hasMadeQty = cols.some((c) => c.name === 'made_quantity');
+    if (!hasMadeQty) {
+      await db.execute(
+        `ALTER TABLE order_items ADD COLUMN made_quantity INTEGER NOT NULL DEFAULT 0`
+      );
+      await db.execute(
+        `UPDATE order_items
+         SET made_quantity = quantity
+         WHERE order_id IN (SELECT id FROM orders WHERE status IN ('ready_for_pickup', 'collected'))`
+      );
+    }
   }
 }

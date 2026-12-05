@@ -2,7 +2,7 @@ import { ShoppingBag } from 'lucide-react';
 import { FlameMark } from './FlameMark';
 import { formatRupees } from '../lib/format';
 
-export type AppView = 'menu' | 'track' | 'operator';
+export type AppView = 'menu' | 'track' | 'prep' | 'operator';
 
 interface HeaderProps {
   activeView: AppView;
@@ -63,6 +63,17 @@ export function Header({
             }`}
           >
             Track Order
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('prep')}
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 ${
+              activeView === 'prep'
+                ? 'border-red-500 text-white'
+                : 'border-transparent text-zinc-400 hover:text-white'
+            }`}
+          >
+            Prep Board
           </button>
           <button
             type="button"

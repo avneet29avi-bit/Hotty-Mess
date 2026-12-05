@@ -5,6 +5,7 @@ import {
   OrderDTO,
   OrderStatus,
   PortionType,
+  PrepAdjustResultDTO,
   RazorpayMode,
   StoreSettingsDTO,
   CategoryDTO,
@@ -228,6 +229,33 @@ export const api = {
       {
         method: 'PATCH',
         body: JSON.stringify({ isAvailable }),
+      }
+    ),
+
+  adjustKitchenPrep: (payload: {
+    menuItemId: number;
+    portion: PortionType;
+    delta: 1 | -1;
+  }) =>
+    apiFetch<PrepAdjustResultDTO>('/api/operator/prep/adjust', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createDummyPrepOrders: (count = 1) =>
+    apiFetch<{ dashboard: OperatorDashboardDTO; createdOrderNumbers: number[] }>(
+      '/api/operator/prep/dummy-orders',
+      {
+        method: 'POST',
+        body: JSON.stringify({ count }),
+      }
+    ),
+
+  clearDummyPrepOrders: () =>
+    apiFetch<{ dashboard: OperatorDashboardDTO; deletedCount: number }>(
+      '/api/operator/prep/dummy-orders',
+      {
+        method: 'DELETE',
       }
     ),
 };

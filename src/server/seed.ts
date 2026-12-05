@@ -25,7 +25,11 @@ export const AUTHORITATIVE_CATEGORIES: SeedCategory[] = [
   { slug: 'rolls', name: 'Rolls', sortOrder: 2 },
   { slug: 'fries', name: 'Fries', sortOrder: 3 },
   { slug: 'tikka', name: 'Tikka', sortOrder: 4 },
+  { slug: 'pav', name: 'Pav', sortOrder: 5 },
+  { slug: 'pasta', name: 'Pasta', sortOrder: 6 },
 ];
+
+export const AUTHORITATIVE_CATEGORY_SLUGS = AUTHORITATIVE_CATEGORIES.map((c) => c.slug);
 
 export const AUTHORITATIVE_MENU_ITEMS: SeedMenuItem[] = [
   {
@@ -113,6 +117,19 @@ export const AUTHORITATIVE_MENU_ITEMS: SeedMenuItem[] = [
     sortOrder: 4,
   },
   {
+    categorySlug: 'rolls',
+    slug: 'chicken-keema-roll',
+    name: 'Chicken Keema Roll',
+    description:
+      'Juicy spiced minced chicken keema, crisp red onions, and mint chutney wrapped in a charred flaky paratha.',
+    imageUrl: '/src/assets/images/chicken_keema_roll_1796483364914.jpg',
+    hasPortions: false,
+    singlePricePaise: 17900,
+    halfPricePaise: null,
+    fullPricePaise: null,
+    sortOrder: 5,
+  },
+  {
     categorySlug: 'fries',
     slug: 'salted-fries',
     name: 'Salted Fries',
@@ -171,6 +188,32 @@ export const AUTHORITATIVE_MENU_ITEMS: SeedMenuItem[] = [
     halfPricePaise: null,
     fullPricePaise: null,
     sortOrder: 2,
+  },
+  {
+    categorySlug: 'pav',
+    slug: 'chicken-keema-pav',
+    name: 'Chicken Keema Pav',
+    description:
+      'Slow-cooked spiced minced chicken keema finished with coriander and lime, served with two butter-toasted pavs.',
+    imageUrl: '/src/assets/images/chicken_keema_pav_1796483366260.jpg',
+    hasPortions: false,
+    singlePricePaise: 16900,
+    halfPricePaise: null,
+    fullPricePaise: null,
+    sortOrder: 1,
+  },
+  {
+    categorySlug: 'pasta',
+    slug: 'veg-firecracker-pasta',
+    name: 'Veg Firecracker Pasta',
+    description:
+      'Peanut butter chilli oil spaghetti tossed with roasted garlic, crunchy crushed peanuts, bell peppers, and fiery chilli flakes.',
+    imageUrl: '/src/assets/images/veg_firecracker_spaghetti_1796485806627.jpg',
+    hasPortions: false,
+    singlePricePaise: 14900,
+    halfPricePaise: null,
+    fullPricePaise: null,
+    sortOrder: 1,
   },
 ];
 

@@ -145,7 +145,9 @@ export function MenuCard({
                     {activePricePaise != null ? formatRupees(activePricePaise) : ''}
                   </span>
                 </span>
-              ) : item.slug.startsWith('paneer-') || item.categorySlug === 'fries' ? (
+              ) : item.slug.startsWith('paneer-') ||
+                item.slug.startsWith('veg-') ||
+                item.categorySlug === 'fries' ? (
                 <span className="inline-flex items-center gap-1.5 text-zinc-300">
                   <span
                     aria-hidden="true"

@@ -15,6 +15,7 @@ import { MenuPage } from './components/MenuPage';
 import { OrderDrawer } from './components/OrderDrawer';
 import { OrderTracker } from './components/OrderTracker';
 import { OperatorDashboard } from './components/OperatorDashboard';
+import { PrepBoard } from './components/PrepBoard';
 import { FlameMark } from './components/FlameMark';
 
 export default function App() {
@@ -149,8 +150,13 @@ export default function App() {
       />
 
       <div className="flex-1">
-        {view === 'operator' ? (
-          <OperatorDashboard onSettingsOrMenuChanged={() => fetchMenu(false)} />
+        {view === 'prep' ? (
+          <PrepBoard onOpenOrderQueue={() => setView('operator')} />
+        ) : view === 'operator' ? (
+          <OperatorDashboard
+            onSettingsOrMenuChanged={() => fetchMenu(false)}
+            onOpenPrepBoard={() => setView('prep')}
+          />
         ) : view === 'track' ? (
           <OrderTracker
             initialOrder={activeOrder}
